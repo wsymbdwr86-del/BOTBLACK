@@ -18,7 +18,7 @@ TOKEN = os.getenv(
     "9094704158:AAHYy3wBimHRQfjSBJjk7NF00vGUtKuxeSM"
 )
 OWNER_ID = 7110803688
-WEBAPP_URL = os.getenv("WEBAPP_URL", "https://YOUR-DOMAIN/wheel")
+WEBAPP_URL = os.getenv("WEBAPP_URL", "https://5xbslijl61.apps.bot-hosting.cloud/wheel")
 
 WITHDRAW_CHANNEL = "@dhhdhdhshhshc"
 BALANCE_CHANNEL = "@dhbsbsbsjsjj"
@@ -495,7 +495,7 @@ def api_wheel_spin():
     return jsonify({"ok": True, "prize": won_prize, "points": points_won})
 
 def run_web():
-    port = int(os.getenv("PORT", "5000"))
+    port = int(os.getenv("SERVER_PORT") or os.getenv("PORT") or "5000")
     app.run(host="0.0.0.0", port=port, use_reloader=False)
 
 threading.Thread(target=run_web, daemon=True).start()
