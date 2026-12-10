@@ -437,32 +437,59 @@ def api_wheel_spin():
 
     user = get_user(uid)
     if not user:
-        return jsonify({"ok": False, "error": "❌ المستخدم غير مسجل في البوت."}), 404
+        return jsonify({"ok": False, "error": "❌ المستخدم غير مسجل في البوت. أرسل /start أولاً."}), 404
     if user[5] == 1:
         return jsonify({"ok": False, "error": "🚫 الحساب محظور."}), 403
 
+    current_spins = int(user[4] or 0)
+
     with db_lock:
-        cursor.execute("SELECT last_spin FROM wheel_cooldowns WHERE user_id=?", (uid,))
-        row = cursor.fetchone()
-        if row:
-            last_time = datetime.fromisoformat(row[0])
-            if datetime.now() - last_time < timedelta(hours=24):
-                rem = timedelta(hours=24) - (datetime.now() - last_time)
-                hrs = int(rem.total_seconds() // 3600)
-                mins = int((rem.total_seconds() % 3600) // 60)
-                return jsonify({"ok": False, "error": f"⏳ انتظر {hrs} ساعة و {mins} دقيقة."}), 429
+        used_extra_spin = False
 
-        cursor.execute("SELECT prize_name FROM wheel_prizes")
-        prizes = [r[0] for r in cursor.fetchall()]
-        if not prizes:
-            return jsonify({"ok": False, "error": "⚠️ لا توجد جوائز مضافة حالياً."}), 400
+        if current_spins > 0:
+            used_extra_spin = True
+        else:
+            cursor.execute("SELECT last_spin FROM wheel_cooldowns WHERE user_id=?", (uid,))
+            row = cursor.fetchone()
+            if row:
+                last_time = datetime.fromisoformat(row[0])
+                if datetime.now() - last_time < timedelta(hours=24):
+                    rem = timedelta(hours=24) - (datetime.now() - last_time)
+                    hrs = int(rem.total_seconds() // 3600)
+                    mins = int((rem.total_seconds() % 3600) // 60)
+                    return jsonify({"ok": False, "error": f"⏳ انتظر {hrs} ساعة و {mins} دقيقة."}), 429
 
-        won_prize = random.choice(prizes)
+        cursor.execute("SELECT prize_name, probability FROM wheel_prizes ORDER BY id ASC")
+        prize_rows = cursor.fetchall()
+        if not prize_rows:
+            return jsonify({"ok": False, "error": "⚠️ لا توجد جوائز مضافة حالياً من لوحة الإدارة."}), 400
+
+        names = [r[0] for r in prize_rows]
+        weights = [max(float(r[1] or 0.0), 0.0) for r in prize_rows]
+
+        if sum(weights) > 0:
+            won_prize = random.choices(names, weights=weights, k=1)[0]
+        else:
+            won_prize = random.choice(names)
+
         nums = re.findall(r"\d+", won_prize)
-        points_won = int(nums[0]) if nums else 10
+        points_won = int(nums[0]) if nums else 0
 
-        cursor.execute("UPDATE users SET balance=balance+?, spins=spins+1 WHERE user_id=?", (points_won, uid))
-        cursor.execute("INSERT OR REPLACE INTO wheel_cooldowns (user_id, last_spin) VALUES (?, ?)", (uid, datetime.now().isoformat()))
+        if used_extra_spin:
+            cursor.execute(
+                "UPDATE users SET balance = balance + ?, spins = CASE WHEN spins > 0 THEN spins - 1 ELSE 0 END WHERE user_id=?",
+                (points_won, uid)
+            )
+        else:
+            cursor.execute(
+                "UPDATE users SET balance = balance + ? WHERE user_id=?",
+                (points_won, uid)
+            )
+            cursor.execute(
+                "INSERT OR REPLACE INTO wheel_cooldowns (user_id, last_spin) VALUES (?, ?)",
+                (uid, datetime.now().isoformat())
+            )
+
         db.commit()
 
     return jsonify({"ok": True, "prize": won_prize, "points": points_won})
