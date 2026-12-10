@@ -15,7 +15,7 @@ from telebot import types
 # ==================================================
 TOKEN = os.getenv(
     "BOT_TOKEN",
-    "9130511497:AAHkyYzXCPvy-J2nWr7szScmswIhptPQSqs"
+    "9130511497:AAHRgnU_4A5QYI8Xd7C07Seeu8QYX6S4e-4"
 )
 OWNER_ID = 7110803688
 WEBAPP_URL = os.getenv("WEBAPP_URL", "https://5xbslijl61.apps.bot-hosting.cloud/wheel")
