@@ -18,7 +18,7 @@ TOKEN = (os.getenv(
     "9130511497:AAHRgnU_4A5QYI8Xd7C07Seeu8QYX6S4e-4"
 ) or "").strip()
 OWNER_ID = 7110803688
-WEBAPP_URL = (os.getenv("WEBAPP_URL", "https://s78dqs1nmb.apps.bot-hosting.cloud/wheel") or "").strip()
+WEBAPP_URL = (os.getenv("WEBAPP_URL", "https://5xbslijl61.apps.bot-hosting.cloud/wheel") or "").strip()
 
 WITHDRAW_CHANNEL = "@dhhdhdhshhshc"
 BALANCE_CHANNEL = "@dhbsbsbsjsjj"
@@ -227,6 +227,20 @@ def get_user(user_id):
         cursor.execute("SELECT * FROM users WHERE user_id=?", (user_id,))
         return cursor.fetchone()
 
+def ensure_user_exists(uid, username=""):
+    if not uid:
+        return None
+    existing = get_user(uid)
+    if existing:
+        return existing
+    with db_lock:
+        cursor.execute(
+            "INSERT OR IGNORE INTO users (user_id, username, invited_by) VALUES (?, ?, NULL)",
+            (uid, username or "")
+        )
+        db.commit()
+    return get_user(uid)
+
 def get_withdraw_methods():
     with db_lock:
         cursor.execute("SELECT id, method_name, question FROM withdraw_methods ORDER BY id ASC")
@@ -411,14 +425,15 @@ WHEEL_HTML = """
       resBox.textContent = "⏳ جاري التدوير...";
 
       const urlParams = new URLSearchParams(window.location.search);
-      const userId = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id)
-        || urlParams.get("user_id");
+      const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user ? tg.initDataUnsafe.user : null;
+      const userId = (tgUser && tgUser.id) || urlParams.get("user_id");
+      const username = (tgUser && tgUser.username) || urlParams.get("username") || "";
 
       try {
         const resp = await fetch("/api/wheel/spin", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ user_id: userId })
+          body: JSON.stringify({ user_id: userId, username: username })
         });
         const data = await resp.json();
         if (!resp.ok || !data.ok) {
@@ -461,11 +476,12 @@ def api_wheel_spin():
     try:
         uid = int(payload.get("user_id"))
     except (TypeError, ValueError):
-        return jsonify({"ok": False, "error": "❌ معرّف المستخدم غير صالح."}), 400
+        return jsonify({"ok": False, "error": "❌ افتح العجلة من داخل زر البوت بعد إرسال /start."}), 400
 
-    user = get_user(uid)
+    username = str(payload.get("username") or "").strip()
+    user = ensure_user_exists(uid, username)
     if not user:
-        return jsonify({"ok": False, "error": "❌ المستخدم غير مسجل في البوت. أرسل /start أولاً."}), 404
+        return jsonify({"ok": False, "error": "❌ تعذر الوصول إلى حساب المستخدم."}), 404
     if user[5] == 1:
         return jsonify({"ok": False, "error": "🚫 الحساب محظور."}), 403
 
@@ -531,10 +547,16 @@ threading.Thread(target=run_web, daemon=True).start()
 # ==================================================
 # واجهة المستخدم الأساسية
 # ==================================================
-def main_menu_markup():
+def build_user_wheel_url(uid, username=""):
+    sep = "&" if "?" in WEBAPP_URL else "?"
+    u_clean = username or ""
+    return f"{WEBAPP_URL}{sep}user_id={uid}&username={u_clean}"
+
+def main_menu_markup(uid=None, username=""):
+    wheel_url = build_user_wheel_url(uid, username) if uid else WEBAPP_URL
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(
-        types.InlineKeyboardButton("🎡 عجلة الحظ", web_app=types.WebAppInfo(url=WEBAPP_URL)),
+        types.InlineKeyboardButton("🎡 عجلة الحظ", web_app=types.WebAppInfo(url=wheel_url)),
         types.InlineKeyboardButton("💰 رصيدي", callback_data="btn_balance")
     )
     kb.add(
@@ -671,7 +693,7 @@ def start(message):
     bot.send_message(
         uid,
         "🎉 أهلاً بك في البوت التفاعلي!\n\nاختر الخدمة المطلوبة من القائمة أدناه 👇",
-        reply_markup=main_menu_markup()
+        reply_markup=main_menu_markup(uid, message.from_user.username or "")
     )
 
 @bot.message_handler(commands=["admin"])
@@ -874,7 +896,7 @@ def handle_callbacks(call):
 
     elif data == "adm_main_menu":
         bot.answer_callback_query(call.id)
-        bot.send_message(chat_id, "🏠 القائمة الرئيسية:", reply_markup=main_menu_markup())
+        bot.send_message(chat_id, "🏠 القائمة الرئيسية:", reply_markup=main_menu_markup(uid, call.from_user.username or ""))
 
     elif data == "adm_panel":
         if not is_admin(uid):
@@ -1646,7 +1668,7 @@ def handle_text(message):
         bot.reply_to(message, f"🎉 تم استبدال الكود بنجاح! حصلت على {amount} نقطة.")
         return
 
-    bot.send_message(message.chat.id, "اختر الخدمة من القائمة أدناه 👇", reply_markup=main_menu_markup())
+    bot.send_message(message.chat.id, "اختر الخدمة من القائمة أدناه 👇", reply_markup=main_menu_markup(uid, message.from_user.username or ""))
 
 # ==================================================
 # تشغيل البوت مع إبقاء سيرفر الويب حياً
