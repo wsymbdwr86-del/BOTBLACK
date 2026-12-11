@@ -13,12 +13,12 @@ from telebot import types
 # ==================================================
 # إعدادات البوت والقنوات
 # ==================================================
-TOKEN = os.getenv(
+TOKEN = (os.getenv(
     "BOT_TOKEN",
     "9130511497:AAHRgnU_4A5QYI8Xd7C07Seeu8QYX6S4e-4"
-)
+) or "").strip()
 OWNER_ID = 7110803688
-WEBAPP_URL = os.getenv("WEBAPP_URL", "https://5xbslijl61.apps.bot-hosting.cloud/wheel")
+WEBAPP_URL = (os.getenv("WEBAPP_URL", "https://5xbslijl61.apps.bot-hosting.cloud/wheel") or "").strip()
 
 WITHDRAW_CHANNEL = "@dhhdhdhshhshc"
 BALANCE_CHANNEL = "@dhbsbsbsjsjj"
@@ -26,6 +26,8 @@ SUPPORT_CHANNEL = "@dbshhshshzj"
 
 if not TOKEN or TOKEN == "YOUR_BOT_TOKEN_HERE":
     raise RuntimeError("ضع توكن البوت الصحيح في TOKEN أولاً.")
+
+print("DEBUG TOKEN LEN:", len(TOKEN), "START:", TOKEN[:10])
 
 bot = telebot.TeleBot(TOKEN, threaded=False)
 BOT_USERNAME = bot.get_me().username or ""
