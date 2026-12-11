@@ -240,6 +240,32 @@ def get_method_question(method_name):
         return row[0]
     return "أرسل رقم الحساب أو عنوان المحفظة:"
 
+def get_wheel_prizes():
+    with db_lock:
+        cursor.execute("SELECT id, prize_name, probability FROM wheel_prizes ORDER BY id ASC")
+        return cursor.fetchall()
+
+def build_prizes_list_view():
+    rows = get_wheel_prizes()
+    if not rows:
+        kb = types.InlineKeyboardMarkup(row_width=1)
+        kb.add(
+            types.InlineKeyboardButton("➕ إضافة جائزة", callback_data="wh_add_prize"),
+            types.InlineKeyboardButton("↩️ رجوع لإدارة العجلة", callback_data="adm_wheel")
+        )
+        return "📭 لا توجد جوائز مضافة حالياً.", kb
+
+    text = "🎁 قائمة الجوائز الحالية:\n\n"
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    for idx, (p_id, p_name, p_prob) in enumerate(rows, 1):
+        text += f"{idx}. 🏆 {p_name} — {p_prob}%\n"
+        kb.add(
+            types.InlineKeyboardButton(f"✏️ تعديل ({p_name})", callback_data=f"wh_edit_prize_{p_id}"),
+            types.InlineKeyboardButton(f"🗑️ حذف ({p_name})", callback_data=f"wh_del_prize_{p_id}")
+        )
+    kb.add(types.InlineKeyboardButton("↩️ رجوع لإدارة العجلة", callback_data="adm_wheel"))
+    return text, kb
+
 def check_ban_message(message):
     user = get_user(message.from_user.id)
     if user and user[5] == 1:
@@ -1107,14 +1133,47 @@ def handle_callbacks(call):
     elif data == "wh_list_prizes":
         if not is_admin(uid):
             return
-        with db_lock:
-            cursor.execute("SELECT prize_name, probability FROM wheel_prizes")
-            rows = cursor.fetchall()
-        res = "🎁 الجوائز النشطة:\n\n"
-        for r in rows:
-            res += f"🏆 {r[0]} — {r[1]}%\n"
+        msg_text, kb = build_prizes_list_view()
         bot.answer_callback_query(call.id)
-        bot.send_message(chat_id, res if rows else "📭 لا توجد جوائز.")
+        bot.send_message(chat_id, msg_text, reply_markup=kb)
+
+    elif data.startswith("wh_del_prize_"):
+        if not is_admin(uid):
+            return
+        p_id_str = data.replace("wh_del_prize_", "")
+        if p_id_str.isdigit():
+            with db_lock:
+                cursor.execute("DELETE FROM wheel_prizes WHERE id=?", (int(p_id_str),))
+                db.commit()
+            bot.answer_callback_query(call.id, "🗑️ تم حذف الجائزة.", show_alert=True)
+            msg_text, kb = build_prizes_list_view()
+            if call.message and call.message.chat:
+                try:
+                    bot.edit_message_text(msg_text, call.message.chat.id, call.message.message_id, reply_markup=kb)
+                except Exception:
+                    bot.send_message(chat_id, msg_text, reply_markup=kb)
+            else:
+                bot.send_message(chat_id, msg_text, reply_markup=kb)
+
+    elif data.startswith("wh_edit_prize_"):
+        if not is_admin(uid):
+            return
+        p_id_str = data.replace("wh_edit_prize_", "")
+        if p_id_str.isdigit():
+            p_id = int(p_id_str)
+            with db_lock:
+                cursor.execute("SELECT prize_name, probability FROM wheel_prizes WHERE id=?", (p_id,))
+                row = cursor.fetchone()
+            if not row:
+                bot.answer_callback_query(call.id, "❌ الجائزة غير موجودة.", show_alert=True)
+                return
+            states[uid] = f"admin_edit_wheel_prize_{p_id}"
+            bot.answer_callback_query(call.id)
+            bot.send_message(
+                chat_id,
+                f"✏️ تعديل الجائزة الحالية:\n🏆 الاسم: {row[0]} | الاحتمال: {row[1]}%\n\n"
+                f"أرسل الاسم والاحتمال الجديدين بالصيغة (مثال: 100نقطة 2.5):"
+            )
 
     elif data == "wh_users":
         if not is_admin(uid):
@@ -1171,6 +1230,33 @@ def handle_text(message):
         return
 
     state = states.get(uid)
+
+    if state and state.startswith("admin_edit_wheel_prize_"):
+        if not is_admin(uid):
+            states.pop(uid, None)
+            return
+        p_id_str = state.replace("admin_edit_wheel_prize_", "")
+        try:
+            parts = text.split()
+            if len(parts) < 2:
+                raise ValueError("Invalid format")
+            new_prob = float(parts[-1])
+            new_name = " ".join(parts[:-1]).strip()
+            if not new_name or not p_id_str.isdigit():
+                raise ValueError("Invalid name or id")
+            with db_lock:
+                cursor.execute(
+                    "UPDATE wheel_prizes SET prize_name=?, probability=? WHERE id=?",
+                    (new_name, new_prob, int(p_id_str))
+                )
+                db.commit()
+            states.pop(uid, None)
+            msg_text, kb = build_prizes_list_view()
+            bot.reply_to(message, f"✅ تم تحديث الجائزة إلى ({new_name}) باحتمال {new_prob}%!")
+            bot.send_message(message.chat.id, msg_text, reply_markup=kb)
+        except ValueError:
+            bot.reply_to(message, "❌ صيغة خطأ. أرسل الاسم والاحتمال مثل: 100نقطة 2.5")
+        return
 
     if state == "admin_wd_meth_name":
         if not is_admin(uid):
@@ -1456,9 +1542,15 @@ def handle_text(message):
 
     if state == "admin_wheel_prize":
         try:
-            p_name, p_prob = text.split()
+            parts = text.split()
+            if len(parts) < 2:
+                raise ValueError("Invalid format")
+            p_prob = float(parts[-1])
+            p_name = " ".join(parts[:-1]).strip()
+            if not p_name:
+                raise ValueError("Empty name")
             with db_lock:
-                cursor.execute("INSERT INTO wheel_prizes (prize_name, probability) VALUES (?, ?)", (p_name, float(p_prob)))
+                cursor.execute("INSERT INTO wheel_prizes (prize_name, probability) VALUES (?, ?)", (p_name, p_prob))
                 db.commit()
             states.pop(uid, None)
             bot.reply_to(message, f"🎁 تمت إضافة الجائزة ({p_name}) بنجاح!")
@@ -1557,8 +1649,21 @@ def handle_text(message):
     bot.send_message(message.chat.id, "اختر الخدمة من القائمة أدناه 👇", reply_markup=main_menu_markup())
 
 # ==================================================
-# تشغيل البوت
+# تشغيل البوت مع إبقاء سيرفر الويب حياً
 # ==================================================
 print("🤖 Bot is starting successfully...")
-bot.remove_webhook()
-bot.infinity_polling(skip_pending=True)
+try:
+    bot.remove_webhook()
+except Exception as e:
+    print(f"Webhook remove warning: {e}")
+
+while True:
+    try:
+        bot.infinity_polling(skip_pending=True, timeout=20, long_polling_timeout=20)
+    except Exception as e:
+        err_str = str(e)
+        if "409" in err_str or "Conflict" in err_str:
+            print("⚠️ Conflict detected: another bot instance is running with this token. Retrying in 8s...")
+        else:
+            print(f"⚠️ Polling error: {e}. Retrying in 5s...")
+        time.sleep(8 if ("409" in err_str or "Conflict" in err_str) else 5)
